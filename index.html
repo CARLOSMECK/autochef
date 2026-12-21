@@ -58,7 +58,7 @@ const tools = {
     setState({ timers: state.timers.filter((t) => t.label !== label) });
   },
   ask_expert: async ({ question }, id) => {
-    const image = settings.camera ? grab(640, 360, 0.8) : undefined;
+    const image = settings.camera ? grab(1280, 720, 0.8) : undefined;
     const r = await fetch("/api/expert", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, image }) });
     if (!r.ok) throw new Error(await r.text());
     const { text, searches, model } = await r.json();
@@ -100,13 +100,13 @@ function grab(width, height, quality) {
 }
 
 function publishFrame() {
-  publish("frame", { src: grab(160, 90, 0.6) });
+  publish("frame", { src: grab(1280, 720, 0.7) });
 }
 
 function watchLevels() {
   let lastYou = 0, lastBot = 0, botTalking = false, ticks = 0;
   levelTimer = setInterval(() => {
-    if (settings.camera && ++ticks % 15 === 0) publishFrame();
+    if (settings.camera && ++ticks % 5 === 0) publishFrame();
     const now = Date.now(), you = micLevel?.() ?? 0, bot = modelLevel?.() ?? 0;
     if (you > SPEECH_LEVEL) lastYou = now;
     if (bot > SPEECH_LEVEL) {
@@ -170,7 +170,7 @@ async function start() {
     settings = await fetch("/api/settings").then((r) => r.json());
     media = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true },
-      video: settings.camera && { width: 640, height: 360, frameRate: { max: 5 } },
+      video: settings.camera && { width: 1280, height: 720, frameRate: { max: 5 } },
     });
     $("preview").srcObject = media;
     micLevel = meter(media);

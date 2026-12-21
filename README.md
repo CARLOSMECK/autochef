@@ -48,7 +48,7 @@ flowchart LR
 - **GPT-6.3 Astra** är experten. Luna skickar dit frågor som kräver webbsökning eller noggrannare analys, tillsammans med en bild från bänken.
 - `server.py` (FastAPI) kör på Pi:n. Den håller API-nyckeln och skapar samtal mot Azure. Samtal och expertfrågor kan bara startas från Pi:n själv.
 - `index.html` är kökssidan. Den körs i Chromium i kioskläge på Pi:n och sköter kamera, ljud och verktyg.
-- `dashboard.html` visar samtalet, receptet, timers, kamerabilder, backend-anrop och kostnad. Inställningarna ändras här.
+- `dashboard.html` visar samtalet, receptet, timers, kamerabilder, backend-anrop och Pi:ns CPU, minne och temperatur. Inställningarna ändras här.
 
 ## Konfiguration
 
@@ -114,6 +114,8 @@ ssh admin@autochef.local systemctl --user restart autochef
 - Under **Inställningar** väljer du röst, slår av och på sensorn och kameran och sätter tidsgränser. Sensorn gäller direkt, resten från nästa samtal.
 - **Avsluta samtal** i dashboarden stoppar samtalet. Sensorn startar inget nytt förrän du har gått från bänken.
 
+![Dashboarden under ett samtal](image.png)
+
 ## Kostnad
 
-GPT-Live kostar ungefär 0,07 USD per minut. Dashboarden räknar om det till cirka 0,67 kr per minut. Luna, Astra och webbsökningar kostar extra per anrop och ingår inte i den siffran.
+GPT-Live kostar ungefär 0,07 USD per minut. Luna, Astra och webbsökningar kostar extra per anrop.

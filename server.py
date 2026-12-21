@@ -144,6 +144,23 @@ def presence():
     return {"motion": bool(pir and settings.sensor and pir.motion_detected)}
 
 
+cpu_prev: tuple[int, int] | None = None
+
+
+@app.get("/api/system")
+def system():
+    global cpu_prev
+    if not Path("/proc/stat").exists():
+        return {}
+    ticks = [int(x) for x in Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:]]
+    idle, total = ticks[3] + ticks[4], sum(ticks)
+    cpu = round(100 * (1 - (idle - cpu_prev[0]) / max(total - cpu_prev[1], 1))) if cpu_prev else None
+    cpu_prev = (idle, total)
+    mem = {k: int(v.split()[0]) for k, v in (line.split(":") for line in Path("/proc/meminfo").read_text().splitlines())}
+    temp = int(Path("/sys/class/thermal/thermal_zone0/temp").read_text()) / 1000
+    return {"cpu": cpu, "mem": round(100 * (1 - mem["MemAvailable"] / mem["MemTotal"])), "temp": round(temp)}
+
+
 @app.get("/api/settings")
 def get_settings():
     return settings

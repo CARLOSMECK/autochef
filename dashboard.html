@@ -52,7 +52,7 @@
   .note { color: var(--soft); font-size: 13px; border-top: 1px solid var(--hairline); padding-top: 18px; margin: 0; }
 
   main { flex: 1; min-height: 0; display: grid; gap: 16px; padding: 8px 32px 32px;
-    grid-template-columns: minmax(0, 1.75fr) minmax(320px, 1fr); grid-template-rows: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 2.2fr) minmax(300px, 1fr); grid-template-rows: minmax(0, 1fr) auto auto;
     grid-template-areas: "hero talk" "wave talk" "cards talk"; }
   .card { background: var(--card); border: 1px solid var(--hairline); border-radius: 16px; padding: 24px; min-height: 0; position: relative; overflow: hidden; }
   .label { font: 600 11px/1.4 var(--sans); letter-spacing: .96px; text-transform: uppercase; color: var(--muted); margin: 0 0 16px; }
@@ -61,6 +61,11 @@
   #hero { grid-area: hero; border-radius: 24px; padding: 40px 48px; display: flex; flex-direction: column; justify-content: center; background: var(--card-soft); }
   #hero::before { content: ""; position: absolute; width: 520px; height: 520px; right: -140px; top: -180px; border-radius: 50%; background: radial-gradient(circle, rgba(244, 197, 168, .30), rgba(200, 184, 224, .12) 45%, transparent 70%); filter: blur(20px); pointer-events: none; }
   #hero > * { position: relative; }
+  #hero > #live { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .6s; }
+  #hero.video { justify-content: flex-end; }
+  #hero.video::before { inset: 0; width: auto; height: auto; border-radius: 0; filter: none; background: linear-gradient(to top, rgba(12, 10, 9, .94), rgba(12, 10, 9, .6) 40%, rgba(12, 10, 9, 0) 75%); z-index: 1; }
+  #hero.video > #live { opacity: 1; }
+  #hero.video > #hero-content { z-index: 2; text-shadow: 0 1px 12px rgba(0, 0, 0, .6); }
   .kicker { font: 600 11px/1.4 var(--sans); letter-spacing: .96px; text-transform: uppercase; color: var(--soft); display: flex; gap: 10px; align-items: center; }
   .kicker span + span::before { content: "·"; margin-right: 10px; color: var(--muted); }
   .step-now { font: 400 clamp(28px, 3.4vw, 52px)/1.12 var(--serif); letter-spacing: -.6px; margin: 20px 0 28px; max-width: 22ch; }
@@ -73,14 +78,21 @@
   .hero-empty { font: 400 clamp(28px, 3vw, 44px)/1.15 var(--serif); letter-spacing: -.5px; max-width: 18ch; }
   .hero-empty + p { color: var(--soft); margin-top: 16px; }
 
-  #wave { grid-area: wave; padding: 20px 24px; display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; align-items: center; }
+  #wave { grid-area: wave; padding: 14px 24px; display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; align-items: center; }
   .voice { display: flex; align-items: center; gap: 12px; width: 120px; }
   .avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font: 600 11px var(--sans); color: var(--canvas); }
   .voice small { color: var(--soft); }
-  #wave canvas { width: 100%; height: 44px; display: block; }
+  #wave canvas { width: 100%; height: 30px; display: block; }
+  #wave .avatar { width: 26px; height: 26px; font-size: 10px; }
 
   #cards { grid-area: cards; display: grid; grid-template-columns: 1fr 1fr 1.25fr; gap: 16px; }
-  #cards .card { height: 196px; overflow-y: auto; scrollbar-width: none; }
+  #cards .card { height: 150px; padding: 18px 20px; overflow-y: auto; scrollbar-width: none; }
+  #cards .label { margin-bottom: 10px; }
+  #cards .timer b { font-size: 26px; }
+  #cards .stat span { font-size: 20px; }
+  main.focus #hero { grid-area: 1 / 1 / -1 / -1; z-index: 3; }
+  #hero > #zoom { position: absolute; top: 16px; right: 16px; z-index: 3; }
+  #hero:not(.video) > #zoom { display: none; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; }
   .chip { padding: 6px 14px; border-radius: 9999px; background: rgba(255, 255, 255, .05); border: 1px solid var(--hairline); }
   .timer { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--hairline); }
@@ -91,6 +103,7 @@
   .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px 12px; }
   .stat small { display: block; color: var(--muted); font-size: 12px; }
   .stat span { font: 400 24px/1.1 var(--serif); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .stat span.hot { color: var(--rose); }
 
   #talk { grid-area: talk; display: flex; flex-direction: column; padding: 24px 0 0; }
   #talk .label { padding: 0 24px; }
@@ -136,7 +149,7 @@
   </form>
 </dialog>
 <main>
-  <section id="hero" class="card"></section>
+  <section id="hero" class="card"><img id="live" alt="Kamerabild från köksbänken"><button id="zoom" class="pill">Förstora</button><div id="hero-content"></div></section>
 
   <section id="wave" class="card">
     <div class="voice"><span class="avatar" style="background:var(--lavender)">KA</span><small>Kamera</small></div>
@@ -156,11 +169,11 @@
       <h2 class="label">Bakom kulisserna</h2>
       <div class="stats">
         <div class="stat"><small>Svarstid</small><span id="lat-last">-</span></div>
-        <div class="stat"><small>Session</small><span id="session-min">-</span></div>
-        <div class="stat"><small>Totalt</small><span id="total-min">-</span></div>
         <div class="stat"><small>Snitt</small><span id="lat-avg">-</span></div>
-        <div class="stat"><small>Kostnad</small><span id="session-cost">-</span></div>
-        <div class="stat"><small>Totalkostnad</small><span id="total-cost">-</span></div>
+        <div class="stat"><small>Session</small><span id="session-min">-</span></div>
+        <div class="stat"><small>CPU</small><span id="cpu">-</span></div>
+        <div class="stat"><small>Minne</small><span id="mem">-</span></div>
+        <div class="stat"><small>Temp</small><span id="temp">-</span></div>
       </div>
     </section>
   </div>
@@ -172,8 +185,6 @@
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
-const SEK_PER_MIN = 0.07 * 9.5;
-const kr = (ms) => new Intl.NumberFormat("sv-SE", { style: "currency", currency: "SEK" }).format((ms / 60000) * SEK_PER_MIN);
 const HISTORY = 160;
 const COLORS = { you: "#a8c8e8", bot: "#f4c5a8" };
 const SPEAKERS = { you: ["DU", "Du", COLORS.you], bot: ["AC", "Autochef", COLORS.bot], astra: ["BE", "Backend", "#a7e5d3"], error: ["!", "Fel från Azure", "#e8b8c4"] };
@@ -188,7 +199,7 @@ const mmss = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${M
 const empty = (box, text) => box.replaceChildren(el("p", "empty", text));
 
 function renderHero() {
-  const hero = $("hero");
+  const hero = $("hero-content");
   if (!state?.steps.length) {
     const p = el("p", "", state?.startedAt ? "Visa mig vad du har på bänken, så föreslår jag något gott." : "Kom fram till bänken, så vaknar jag.");
     return hero.replaceChildren(el("div", "hero-empty", state?.startedAt ? "Vad ska vi laga idag?" : "God dag i köket."), p);
@@ -222,12 +233,9 @@ function renderState() {
 
 function tick() {
   $("clock").textContent = new Date().toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
+  if (!$("hero").classList.toggle("video", Date.now() - (frames.at(-1)?.t ?? 0) < 3000) && document.querySelector("main").classList.contains("focus")) $("zoom").click();
   if (!state) return;
-  const sessionMs = state.startedAt ? Date.now() - state.startedAt : 0, totalMs = state.totalMs + sessionMs;
-  $("session-min").textContent = state.startedAt ? mmss(sessionMs) : "-";
-  $("session-cost").textContent = state.startedAt ? kr(sessionMs) : "-";
-  $("total-min").textContent = mmss(totalMs);
-  $("total-cost").textContent = kr(totalMs);
+  $("session-min").textContent = state.startedAt ? mmss(Date.now() - state.startedAt) : "-";
   if (!state.timers.length) return empty($("timers"), "Inga timers igång.");
   $("timers").replaceChildren(...state.timers.map(({ label, end }) => {
     const left = end - Date.now(), row = el("div", left > 0 ? "timer" : "timer done");
@@ -263,6 +271,14 @@ function addTranscript(speaker, text) {
   });
 }
 
+async function updateSystem() {
+  const s = await fetch("/api/system").then((r) => r.json()).catch(() => ({}));
+  for (const [id, value, unit, limit] of [["cpu", s.cpu, "%", 85], ["mem", s.mem, "%", 85], ["temp", s.temp, "°", 75]]) {
+    $(id).textContent = value == null ? "-" : `${value}${unit}`;
+    $(id).classList.toggle("hot", value >= limit);
+  }
+}
+
 function addLatency(ms) {
   latencies.push(ms);
   if (latencies.length > 20) latencies.shift();
@@ -284,6 +300,8 @@ function addFrame(src) {
   img.src = src;
   frames.push({ t: Date.now(), img });
   while (Date.now() - frames[0].t > WINDOW_MS + 5000) frames.shift();
+  $("live").src = src;
+  $("hero").classList.add("video");
 }
 
 function addDelegate({ id, model, tool, args, search, expert, expertModel, text, error, done }) {
@@ -303,7 +321,7 @@ function addDelegate({ id, model, tool, args, search, expert, expertModel, text,
     if (expert) span.expertEl.textContent = `${expertModel}: ${expert}`;
     if (text) span.reply.textContent = text;
     if (error) span.reply.textContent = `Fel: ${error}`;
-    span.label = span.labels.join(" · ") || (span.done ? "Inget på skärmen" : "Tänker...");
+    span.label = span.labels.join(" · ") || (span.done ? "Svarade" : "Tänker...");
     span.p.textContent = span.label;
     span.meta.textContent = [span.model, `${((span.end - span.start) / 1000).toFixed(1)} s`].filter(Boolean).join(" · ");
   });
@@ -416,6 +434,7 @@ $("open-settings").onclick = async () => {
   $("settings").showModal();
 };
 $("stop").onclick = () => fetch("/api/stop", { method: "POST" });
+$("zoom").onclick = () => { $("zoom").textContent = document.querySelector("main").classList.toggle("focus") ? "Förminska" : "Förstora"; };
 $("close-settings").onclick = () => $("settings").close();
 $("settings").onclick = (e) => e.target === $("settings") && $("settings").close();
 form.onsubmit = (e) => e.preventDefault();
@@ -432,6 +451,7 @@ empty($("ingredients"), "Inget på bänken än.");
 empty($("timers"), "Inga timers igång.");
 connect();
 setInterval(tick, 1000);
+setInterval(updateSystem, 2000);
 requestAnimationFrame(draw);
 </script>
 </body>
