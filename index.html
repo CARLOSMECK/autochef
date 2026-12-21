@@ -130,7 +130,7 @@ async function start() {
     const r = await fetch("/api/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sdp: peer.localDescription.sdp }),
+      body: JSON.stringify({ sdp: peer.localDescription.sdp, voice: new URLSearchParams(location.search).get("voice") ?? undefined }),
     });
     if (!r.ok) throw new Error(await r.text());
     const { transport } = await r.json();
@@ -144,6 +144,7 @@ async function start() {
 
 $("start").onclick = start;
 $("stop").onclick = stop;
+if (new URLSearchParams(location.search).has("autostart")) start();
 </script>
 </body>
 </html>
