@@ -27,8 +27,10 @@
 <audio id="audio" autoplay></audio>
 <script>
 const $ = (id) => document.getElementById(id);
-const MAX_SESSION_MS = 30 * 60 * 1000;
+const MAX_SESSION_MS = 60 * 60 * 1000;
+const IDLE_MS = 3 * 60 * 1000;
 let peer, events, media, maxTimer, closeTimer, lastSpeaker;
+let lastActivity = Date.now(), timersRunning = 0;
 
 const send = (event) => events?.readyState === "open" && events.send(JSON.stringify({ event_id: crypto.randomUUID(), ...event }));
 
@@ -42,10 +44,13 @@ const tools = {
   start_timer: ({ label, seconds }) => {
     const li = $("timers").appendChild(document.createElement("li"));
     const end = Date.now() + seconds * 1000;
+    timersRunning++;
     const tick = () => {
       const left = Math.max(0, Math.round((end - Date.now()) / 1000));
       li.textContent = `${label} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
       if (left > 0) return setTimeout(tick, 1000);
+      timersRunning--;
+      lastActivity = Date.now();
       li.textContent = `${label}: klar!`;
       send({ type: "session.commentary.append", delegation_id: null, content: `Timern "${label}" har gått ut.` });
     };
@@ -61,6 +66,7 @@ function runTool({ call_id, name, arguments: args }) {
 }
 
 function transcribe(speaker, text) {
+  lastActivity = Date.now();
   const box = $("transcript");
   if (speaker !== lastSpeaker) box.append(`\n${speaker}: `);
   box.append(text);
@@ -145,6 +151,14 @@ async function start() {
 $("start").onclick = start;
 $("stop").onclick = stop;
 if (new URLSearchParams(location.search).has("autostart")) start();
+
+async function watchPresence() {
+  const { motion } = await fetch("/api/presence").then((r) => r.json()).catch(() => ({}));
+  if (motion) lastActivity = Date.now();
+  if (motion && !peer) start();
+  else if (!$("stop").disabled && !timersRunning && Date.now() - lastActivity > IDLE_MS) stop();
+}
+if (new URLSearchParams(location.search).has("pir")) setInterval(watchPresence, 2000);
 </script>
 </body>
 </html>

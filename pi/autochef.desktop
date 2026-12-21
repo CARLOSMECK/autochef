@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=Autochef
+Exec=sh -c 'until curl -sf localhost:8080 >/dev/null; do sleep 1; done; exec chromium --kiosk --no-first-run --password-store=basic --ozone-platform=wayland --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required --disable-features=WebRtcPipeWireCamera --remote-debugging-port=9222 "http://localhost:8080/?pir"'

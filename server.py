@@ -72,6 +72,12 @@ SESSION = {
     },
 }
 
+pir = None
+if os.environ.get("PIR_PIN"):
+    from gpiozero import MotionSensor
+
+    pir = MotionSensor(int(os.environ["PIR_PIN"]))
+
 app = FastAPI()
 
 
@@ -86,6 +92,11 @@ class Offer(BaseModel):
 @app.get("/")
 def index():
     return FileResponse("index.html")
+
+
+@app.get("/api/presence")
+def presence():
+    return {"motion": bool(pir and pir.motion_detected)}
 
 
 @app.post("/api/session")
