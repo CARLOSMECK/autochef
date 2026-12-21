@@ -4,7 +4,7 @@ Description=Autochef
 [Service]
 WorkingDirectory=%h/autochef
 Environment=PIR_PIN=17
-ExecStart=%h/autochef/.venv/bin/uvicorn server:app --port 8080 --env-file .env
+ExecStart=%h/autochef/.venv/bin/uvicorn server:app --host 0.0.0.0 --port 8080 --env-file .env
 Restart=on-failure
 
 [Install]

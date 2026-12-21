@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Autochef</title>
+<link rel="icon" href="/logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@400&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --canvas: #0c0a09; --card: #1c1917; --card-soft: #171412; --hairline: rgba(255, 255, 255, .07); --hairline-strong: rgba(255, 255, 255, .14);
+    --ink: #fafaf9; --soft: #a8a29e; --muted: #777169;
+    --mint: #a7e5d3; --peach: #f4c5a8; --lavender: #c8b8e0; --sky: #a8c8e8; --rose: #e8b8c4;
+    --serif: "EB Garamond", "Times New Roman", serif; --sans: Inter, system-ui, sans-serif;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; background: var(--canvas); color: var(--ink); font: 400 15px/1.5 var(--sans); letter-spacing: .15px; display: flex; flex-direction: column; overflow: hidden; }
+  body::before, body::after { content: ""; position: fixed; z-index: -1; border-radius: 50%; filter: blur(120px); opacity: .16; pointer-events: none; }
+  body::before { width: 46vw; height: 46vw; left: -12vw; top: -14vw; background: var(--lavender); }
+  body::after { width: 40vw; height: 40vw; right: -10vw; bottom: -16vw; background: var(--mint); }
+
+  header { height: 80px; flex: none; display: flex; align-items: center; gap: 16px; padding: 0 32px; }
+  .logo { height: 64px; }
+  .badge { font: 600 11px/1 var(--sans); letter-spacing: .96px; text-transform: uppercase; padding: 6px 12px; border-radius: 9999px; border: 1px solid var(--hairline-strong); color: var(--soft); display: inline-flex; align-items: center; gap: 8px; }
+  .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+  .badge.live { color: var(--ink); border-color: rgba(167, 229, 211, .4); }
+  .badge.live::before { background: var(--mint); box-shadow: 0 0 0 0 var(--mint); animation: pulse 1.8s infinite; }
+  #clock { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .pill { font: 500 13px/1 var(--sans); color: var(--ink); background: rgba(255, 255, 255, .05); border: 1px solid var(--hairline-strong); border-radius: 9999px; padding: 9px 16px; cursor: pointer; }
+  .pill:hover { background: rgba(255, 255, 255, .1); }
+
+  dialog { margin: 0 0 0 auto; height: 100vh; max-height: 100vh; width: min(440px, 100vw); padding: 0; background: var(--card); color: var(--ink); border: 0; border-left: 1px solid var(--hairline-strong); }
+  dialog form { padding: 32px; min-height: 100%; }
+  dialog::backdrop { background: rgba(12, 10, 9, .6); backdrop-filter: blur(4px); }
+  .sheet-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
+  .sheet-head h2 { font: 400 32px/1 var(--serif); letter-spacing: -.4px; margin: 0; }
+  .icon { background: none; border: 0; color: var(--soft); font-size: 28px; line-height: 1; cursor: pointer; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 18px 0; border-top: 1px solid var(--hairline); cursor: pointer; }
+  .row b { display: block; font-weight: 500; }
+  .row small { color: var(--muted); font-size: 13px; }
+  select, input[type=number] { font: 500 14px var(--sans); color: var(--ink); background: var(--canvas); border: 1px solid var(--hairline-strong); border-radius: 9999px; padding: 8px 14px; }
+  input[type=number] { width: 72px; text-align: center; }
+  .num { color: var(--soft); white-space: nowrap; }
+  .switch { appearance: none; flex: none; width: 44px; height: 26px; margin: 0; border-radius: 9999px; background: var(--hairline-strong); position: relative; cursor: pointer; transition: background .2s; }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--ink); transition: transform .2s; }
+  .switch:checked { background: var(--mint); }
+  .switch:checked::after { transform: translateX(18px); background: var(--canvas); }
+  :focus-visible { outline: 2px solid var(--lavender); outline-offset: 2px; }
+  .note { color: var(--soft); font-size: 13px; border-top: 1px solid var(--hairline); padding-top: 18px; margin: 0; }
+
+  main { flex: 1; min-height: 0; display: grid; gap: 16px; padding: 8px 32px 32px;
+    grid-template-columns: minmax(0, 1.75fr) minmax(320px, 1fr); grid-template-rows: minmax(0, 1fr) auto auto;
+    grid-template-areas: "hero talk" "wave talk" "cards talk"; }
+  .card { background: var(--card); border: 1px solid var(--hairline); border-radius: 16px; padding: 24px; min-height: 0; position: relative; overflow: hidden; }
+  .label { font: 600 11px/1.4 var(--sans); letter-spacing: .96px; text-transform: uppercase; color: var(--muted); margin: 0 0 16px; }
+  .empty { color: var(--muted); }
+
+  #hero { grid-area: hero; border-radius: 24px; padding: 40px 48px; display: flex; flex-direction: column; justify-content: center; background: var(--card-soft); }
+  #hero::before { content: ""; position: absolute; width: 520px; height: 520px; right: -140px; top: -180px; border-radius: 50%; background: radial-gradient(circle, rgba(244, 197, 168, .30), rgba(200, 184, 224, .12) 45%, transparent 70%); filter: blur(20px); pointer-events: none; }
+  #hero > * { position: relative; }
+  .kicker { font: 600 11px/1.4 var(--sans); letter-spacing: .96px; text-transform: uppercase; color: var(--soft); display: flex; gap: 10px; align-items: center; }
+  .kicker span + span::before { content: "·"; margin-right: 10px; color: var(--muted); }
+  .step-now { font: 400 clamp(28px, 3.4vw, 52px)/1.12 var(--serif); letter-spacing: -.6px; margin: 20px 0 28px; max-width: 22ch; }
+  .progress { display: flex; gap: 6px; margin-bottom: 24px; max-width: 520px; }
+  .progress i { flex: 1; height: 3px; border-radius: 3px; background: var(--hairline-strong); }
+  .progress i.done { background: var(--soft); }
+  .progress i.now { background: var(--peach); }
+  .step-next { color: var(--soft); max-width: 60ch; }
+  .step-next b { font-weight: 500; color: var(--ink); margin-right: 8px; }
+  .hero-empty { font: 400 clamp(28px, 3vw, 44px)/1.15 var(--serif); letter-spacing: -.5px; max-width: 18ch; }
+  .hero-empty + p { color: var(--soft); margin-top: 16px; }
+
+  #wave { grid-area: wave; padding: 20px 24px; display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; align-items: center; }
+  .voice { display: flex; align-items: center; gap: 12px; width: 120px; }
+  .avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font: 600 11px var(--sans); color: var(--canvas); }
+  .voice small { color: var(--soft); }
+  #wave canvas { width: 100%; height: 44px; display: block; }
+
+  #cards { grid-area: cards; display: grid; grid-template-columns: 1fr 1fr 1.25fr; gap: 16px; }
+  #cards .card { height: 196px; overflow-y: auto; scrollbar-width: none; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { padding: 6px 14px; border-radius: 9999px; background: rgba(255, 255, 255, .05); border: 1px solid var(--hairline); }
+  .timer { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--hairline); }
+  .timer:last-child { border: 0; }
+  .timer b { font: 400 32px/1 var(--serif); font-variant-numeric: tabular-nums; }
+  .timer.done b { color: var(--mint); animation: blink 1s infinite; }
+  .timer span { color: var(--soft); }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px 12px; }
+  .stat small { display: block; color: var(--muted); font-size: 12px; }
+  .stat span { font: 400 24px/1.1 var(--serif); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  #talk { grid-area: talk; display: flex; flex-direction: column; padding: 24px 0 0; }
+  #talk .label { padding: 0 24px; }
+  #transcript { flex: 1; overflow-y: auto; padding: 0 24px 24px; }
+  .msg { display: grid; grid-template-columns: 32px 1fr; gap: 12px; padding: 14px 0; border-top: 1px solid var(--hairline); }
+  .msg:first-child { border-top: 0; }
+  .msg small { display: block; font-weight: 500; margin-bottom: 2px; }
+  .msg p { margin: 0; color: var(--soft); }
+  .msg.bot p { color: var(--ink); }
+  .msg.astra p { color: var(--mint); }
+  .msg.error p { color: var(--rose); }
+  .msg.astra p.reply { color: var(--soft); font-size: 13px; margin-top: 4px; }
+  .meta { display: block; color: var(--muted); font-size: 12px; margin-top: 4px; }
+  #stop[hidden] { display: none; }
+
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(167, 229, 211, .6); } 100% { box-shadow: 0 0 0 8px rgba(167, 229, 211, 0); } }
+  @keyframes blink { 50% { opacity: .4; } }
+  @media (max-width: 1000px) {
+    body { overflow: auto; height: auto; }
+    main { grid-template-columns: 1fr; grid-template-rows: none; grid-template-areas: "hero" "wave" "cards" "talk"; }
+    #talk { height: 480px; }
+    #cards { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <img class="logo" src="/logo.png" alt="Autochef">
+  <span id="status" class="badge">Ansluter</span>
+  <button id="stop" class="pill" hidden>Avsluta samtal</button>
+  <span id="clock"></span>
+  <button id="open-settings" class="pill">Inställningar</button>
+</header>
+<dialog id="settings">
+  <form id="settings-form">
+    <div class="sheet-head"><h2>Inställningar</h2><button type="button" id="close-settings" class="icon" aria-label="Stäng">×</button></div>
+    <label class="row"><span><b>Röst</b><small>Hur Autochef låter</small></span><select name="voice"></select></label>
+    <label class="row"><span><b>Rörelsesensor</b><small>Startar samtal när någon kommer fram</small></span><input type="checkbox" name="sensor" class="switch"></label>
+    <label class="row"><span><b>Kamera</b><small>Autochef ser bänken</small></span><input type="checkbox" name="camera" class="switch"></label>
+    <label class="row"><span><b>Avsluta vid tystnad</b><small>Utan rörelse, prat eller timers</small></span><span class="num"><input type="number" name="idle_min" min="1" max="30" required> min</span></label>
+    <label class="row"><span><b>Längsta samtal</b><small>Skydd mot glömda samtal</small></span><span class="num"><input type="number" name="max_min" min="5" max="120" required> min</span></label>
+    <p class="note" id="settings-note">Sensorn gäller direkt. Röst, kamera och tider gäller från nästa samtal.</p>
+  </form>
+</dialog>
+<main>
+  <section id="hero" class="card"></section>
+
+  <section id="wave" class="card">
+    <div class="voice"><span class="avatar" style="background:var(--lavender)">KA</span><small>Kamera</small></div>
+    <canvas id="wave-cam"></canvas>
+    <div class="voice"><span class="avatar" style="background:var(--sky)">DU</span><small>Du</small></div>
+    <canvas id="wave-you"></canvas>
+    <div class="voice"><span class="avatar" style="background:var(--peach)">AC</span><small>Autochef</small></div>
+    <canvas id="wave-bot"></canvas>
+    <div class="voice"><span class="avatar" style="background:var(--mint)">BE</span><small>Backend</small></div>
+    <canvas id="wave-astra"></canvas>
+  </section>
+
+  <div id="cards">
+    <section class="card"><h2 class="label">Ingredienser</h2><div id="ingredients"></div></section>
+    <section class="card"><h2 class="label">Timers</h2><div id="timers"></div></section>
+    <section class="card">
+      <h2 class="label">Bakom kulisserna</h2>
+      <div class="stats">
+        <div class="stat"><small>Svarstid</small><span id="lat-last">-</span></div>
+        <div class="stat"><small>Session</small><span id="session-min">-</span></div>
+        <div class="stat"><small>Totalt</small><span id="total-min">-</span></div>
+        <div class="stat"><small>Snitt</small><span id="lat-avg">-</span></div>
+        <div class="stat"><small>Kostnad</small><span id="session-cost">-</span></div>
+        <div class="stat"><small>Totalkostnad</small><span id="total-cost">-</span></div>
+      </div>
+    </section>
+  </div>
+
+  <section id="talk" class="card">
+    <h2 class="label">Samtal</h2>
+    <div id="transcript"><p class="empty">Inget samtal än.</p></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const SEK_PER_MIN = 0.07 * 9.5;
+const kr = (ms) => new Intl.NumberFormat("sv-SE", { style: "currency", currency: "SEK" }).format((ms / 60000) * SEK_PER_MIN);
+const HISTORY = 160;
+const COLORS = { you: "#a8c8e8", bot: "#f4c5a8" };
+const SPEAKERS = { you: ["DU", "Du", COLORS.you], bot: ["AC", "Autochef", COLORS.bot], astra: ["BE", "Backend", "#a7e5d3"], error: ["!", "Fel från Azure", "#e8b8c4"] };
+let state = null, lastSpeaker = null, bubble = null;
+const levels = { you: Array(HISTORY).fill(0), bot: Array(HISTORY).fill(0) };
+const latencies = [], frames = [], spans = [];
+const WINDOW_MS = HISTORY * 66;
+const ASTRA_TIMEOUT_MS = 30000;
+
+const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls ?? "", textContent: text ?? "" });
+const mmss = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const empty = (box, text) => box.replaceChildren(el("p", "empty", text));
+
+function renderHero() {
+  const hero = $("hero");
+  if (!state?.steps.length) {
+    const p = el("p", "", state?.startedAt ? "Visa mig vad du har på bänken, så föreslår jag något gott." : "Kom fram till bänken, så vaknar jag.");
+    return hero.replaceChildren(el("div", "hero-empty", state?.startedAt ? "Vad ska vi laga idag?" : "God dag i köket."), p);
+  }
+  const n = state.steps.length, i = Math.min(Math.max(state.step, 1), n);
+  const kicker = el("div", "kicker");
+  kicker.append(el("span", "", state.title), el("span", "", `Steg ${i} av ${n}`));
+  const progress = el("div", "progress");
+  progress.append(...state.steps.map((_, k) => el("i", k + 1 < i ? "done" : k + 1 === i ? "now" : "")));
+  hero.replaceChildren(kicker, el("div", "step-now", state.steps[i - 1]), progress);
+  if (state.steps[i]) {
+    const next = el("div", "step-next");
+    next.append(el("b", "", "Sedan"), state.steps[i]);
+    hero.append(next);
+  }
+}
+
+function renderState() {
+  $("status").textContent = state.status;
+  $("status").classList.toggle("live", !!state.startedAt);
+  $("stop").hidden = !state.startedAt;
+  renderHero();
+  if (!state.ingredients.length) empty($("ingredients"), "Inget på bänken än.");
+  else {
+    const chips = el("div", "chips");
+    chips.append(...state.ingredients.map((x) => el("span", "chip", x)));
+    $("ingredients").replaceChildren(chips);
+  }
+  tick();
+}
+
+function tick() {
+  $("clock").textContent = new Date().toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
+  if (!state) return;
+  const sessionMs = state.startedAt ? Date.now() - state.startedAt : 0, totalMs = state.totalMs + sessionMs;
+  $("session-min").textContent = state.startedAt ? mmss(sessionMs) : "-";
+  $("session-cost").textContent = state.startedAt ? kr(sessionMs) : "-";
+  $("total-min").textContent = mmss(totalMs);
+  $("total-cost").textContent = kr(totalMs);
+  if (!state.timers.length) return empty($("timers"), "Inga timers igång.");
+  $("timers").replaceChildren(...state.timers.map(({ label, end }) => {
+    const left = end - Date.now(), row = el("div", left > 0 ? "timer" : "timer done");
+    row.append(el("span", "", label), el("b", "", left > 0 ? mmss(left) : "Klar"));
+    return row;
+  }));
+}
+
+function message(speaker) {
+  const box = $("transcript");
+  if (box.querySelector(".empty")) box.replaceChildren();
+  const [initials, name, color] = SPEAKERS[speaker];
+  const msg = el("div", `msg ${speaker}`), avatar = el("span", "avatar", initials), body = el("div"), p = el("p");
+  avatar.style.background = color;
+  body.append(el("small", "", name), p);
+  msg.append(avatar, body);
+  box.append(msg);
+  while (box.children.length > 100) box.firstChild.remove();
+  lastSpeaker = speaker;
+  return { body, p };
+}
+
+function follow(update) {
+  const box = $("transcript"), stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  update();
+  if (stick) box.scrollTop = box.scrollHeight;
+}
+
+function addTranscript(speaker, text) {
+  follow(() => {
+    if (speaker !== lastSpeaker) bubble = message(speaker).p;
+    bubble.textContent += text;
+  });
+}
+
+function addLatency(ms) {
+  latencies.push(ms);
+  if (latencies.length > 20) latencies.shift();
+  $("lat-last").textContent = `${(ms / 1000).toFixed(1)} s`;
+  $("lat-avg").textContent = `${(latencies.reduce((a, b) => a + b, 0) / latencies.length / 1000).toFixed(1)} s`;
+}
+
+const describe = {
+  show_ingredients: ({ items }) => `${items.length} ingredienser`,
+  show_recipe: ({ title }) => `Recept: ${title}`,
+  set_step: ({ index }) => `Steg ${index}`,
+  start_timer: ({ label, seconds }) => `${label} ${mmss(seconds * 1000)}`,
+  cancel_timer: ({ label }) => `Avbröt ${label}`,
+  ask_expert: ({ question }) => `Frågade experten: ${question}`,
+};
+
+function addFrame(src) {
+  const img = new Image();
+  img.src = src;
+  frames.push({ t: Date.now(), img });
+  while (Date.now() - frames[0].t > WINDOW_MS + 5000) frames.shift();
+}
+
+function addDelegate({ id, model, tool, args, search, expert, expertModel, text, error, done }) {
+  const now = Date.now();
+  let span = spans.find((s) => s.id === id);
+  follow(() => {
+    if (!span) {
+      const { body, p } = message("astra"), expertEl = el("p", "reply"), reply = el("p", "reply"), meta = el("span", "meta");
+      body.append(expertEl, reply, meta);
+      spans.push(span = { id, start: now, end: now, labels: [], p, expertEl, reply, meta });
+    }
+    span.end = now;
+    span.model = model ?? span.model;
+    span.done ||= done;
+    if (tool) { try { span.labels.push(describe[tool](JSON.parse(args))); } catch { span.labels.push(tool); } }
+    if (search !== undefined) span.labels.push(search ? `Sökte: ${search}` : "Sökte på webben");
+    if (expert) span.expertEl.textContent = `${expertModel}: ${expert}`;
+    if (text) span.reply.textContent = text;
+    if (error) span.reply.textContent = `Fel: ${error}`;
+    span.label = span.labels.join(" · ") || (span.done ? "Inget på skärmen" : "Tänker...");
+    span.p.textContent = span.label;
+    span.meta.textContent = [span.model, `${((span.end - span.start) / 1000).toFixed(1)} s`].filter(Boolean).join(" · ");
+  });
+  while (spans.length > 50) spans.shift();
+}
+
+function addError(text) {
+  follow(() => { message("error").p.textContent = text; });
+}
+
+function lane(id) {
+  const c = $(id), ctx = c.getContext("2d"), dpr = devicePixelRatio;
+  c.width = c.clientWidth * dpr;
+  c.height = c.clientHeight * dpr;
+  const x = (t) => c.width - ((Date.now() - t) / WINDOW_MS) * c.width;
+  ctx.fillStyle = "rgba(255, 255, 255, .12)";
+  for (let i = 0; i < c.width; i += dpr * 6) ctx.fillRect(i, c.height / 2 - dpr / 2, dpr * 2, dpr);
+  return { c, ctx, dpr, x };
+}
+
+function drawCamera() {
+  const { c, ctx, dpr, x } = lane("wave-cam"), h = c.height, w = (h * 16) / 9;
+  const slot = ((w + dpr * 6) / c.width) * WINDOW_MS;
+  let i = frames.length - 1;
+  for (let bucket = Math.floor(Date.now() / slot); ; bucket--) {
+    const left = x((bucket + 1) * slot) - w;
+    while (i >= 0 && frames[i].t >= (bucket + 1) * slot) i--;
+    if (i < 0 || left + w < 0) break;
+    const { img } = frames[i];
+    if (!img.complete) continue;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(left, 0, w, h, dpr * 6);
+    ctx.clip();
+    ctx.drawImage(img, left, 0, w, h);
+    ctx.restore();
+  }
+}
+
+function drawAstra() {
+  const { c, ctx, dpr, x } = lane("wave-astra"), now = Date.now(), h = c.height * 0.7, top = (c.height - h) / 2;
+  ctx.font = `500 ${11 * dpr}px Inter, sans-serif`;
+  ctx.textBaseline = "middle";
+  for (const s of spans) {
+    const text = s.label;
+    const end = s.done || now - s.end > ASTRA_TIMEOUT_MS ? s.end : now, left = x(s.start), w = Math.max(x(end) - left, ctx.measureText(text).width + dpr * 24);
+    ctx.fillStyle = "rgba(167, 229, 211, .14)";
+    ctx.strokeStyle = "rgba(167, 229, 211, .6)";
+    ctx.beginPath();
+    ctx.roundRect(left, top, w, h, h / 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = "#a7e5d3";
+    ctx.fillText(text, left + dpr * 12, c.height / 2);
+    ctx.restore();
+  }
+}
+
+function draw() {
+  drawCamera();
+  drawAstra();
+  for (const who of ["you", "bot"]) {
+    const c = $(`wave-${who}`), ctx = c.getContext("2d"), dpr = devicePixelRatio;
+    c.width = c.clientWidth * dpr;
+    c.height = c.clientHeight * dpr;
+    const step = c.width / HISTORY, bar = Math.max(dpr * 2, step * 0.55), mid = c.height / 2;
+    ctx.fillStyle = COLORS[who];
+    levels[who].forEach((v, i) => {
+      const h = Math.max(dpr * 2, Math.min(1, Math.sqrt(v) * 2.4) * c.height * 0.95);
+      ctx.globalAlpha = 0.2 + 0.8 * (i / HISTORY);
+      ctx.beginPath();
+      ctx.roundRect(i * step, mid - h / 2, bar, h, bar / 2);
+      ctx.fill();
+    });
+  }
+  requestAnimationFrame(draw);
+}
+
+function connect() {
+  const ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onmessage = ({ data }) => {
+    const msg = JSON.parse(data);
+    if (msg.type === "state") { state = msg; renderState(); }
+    else if (msg.type === "transcript") addTranscript(msg.speaker, msg.text);
+    else if (msg.type === "latency") addLatency(msg.ms);
+    else if (msg.type === "frame") addFrame(msg.src);
+    else if (msg.type === "delegate") addDelegate(msg);
+    else if (msg.type === "error") addError(msg.message);
+    else if (msg.type === "level") {
+      levels.you.push(msg.you); levels.you.shift();
+      levels.bot.push(msg.bot); levels.bot.shift();
+    }
+  };
+  ws.onclose = () => {
+    $("status").textContent = "Ingen kontakt med Pi:n";
+    $("status").classList.remove("live");
+    setTimeout(connect, 2000);
+  };
+}
+
+const form = $("settings-form");
+const VOICES = ["willow", "marin", "juni", "nuri", "flitz", "halo", "vesper", "gleam", "meridian", "stone", "brise"];
+form.voice.append(...VOICES.map((v) => new Option(v[0].toUpperCase() + v.slice(1), v)));
+
+$("open-settings").onclick = async () => {
+  const s = await fetch("/api/settings").then((r) => r.json());
+  for (const [k, v] of Object.entries(s)) form[k][typeof v === "boolean" ? "checked" : "value"] = v;
+  $("settings").showModal();
+};
+$("stop").onclick = () => fetch("/api/stop", { method: "POST" });
+$("close-settings").onclick = () => $("settings").close();
+$("settings").onclick = (e) => e.target === $("settings") && $("settings").close();
+form.onsubmit = (e) => e.preventDefault();
+
+form.onchange = async () => {
+  if (!form.reportValidity()) return;
+  const body = { voice: form.voice.value, sensor: form.sensor.checked, camera: form.camera.checked, idle_min: +form.idle_min.value, max_min: +form.max_min.value };
+  const r = await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
+  $("settings-note").textContent = r?.ok ? "Sparat. Sensorn gäller direkt, resten från nästa samtal." : "Kunde inte spara. Har Pi:n kontakt?";
+};
+
+renderHero();
+empty($("ingredients"), "Inget på bänken än.");
+empty($("timers"), "Inga timers igång.");
+connect();
+setInterval(tick, 1000);
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

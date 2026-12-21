@@ -1,9 +1,13 @@
+import asyncio
+import json
 import os
+from pathlib import Path
+from typing import Literal
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 ENDPOINT = os.environ["AZURE_OPENAI_ENDPOINT"]
 API_KEY = os.environ["AZURE_OPENAI_API_KEY"]
@@ -25,20 +29,28 @@ Interruption policy: Sluta prata när användaren avbryter. Lyssna på vad den s
 
 Delegation policy:
 Backend tools:
-- Köksskärmen: visa ingredienser, visa recept, markera aktuellt steg, starta timer.
+- Köksskärmen: visa ingredienser, visa recept, markera aktuellt steg, starta och avbryta timers.
+- Expert: söker på internet och gör svårare analyser, även av bilden från bänken.
 
 Delegera till backend när:
-- Du har nämnt ingredienser du ser, ett recept har valts, ni går till ett nytt steg eller något ska tillagas en viss tid.
+- Du har nämnt ingredienser du ser, ett recept har valts, ni går till ett nytt steg, något ska tillagas en viss tid eller användaren vill avbryta eller ändra en timer.
+- Användaren vill att du letar upp något på internet eller ber om en noggrannare analys än du kan göra direkt. Säg kort att du kollar, det tar en stund.
 
 Delegera inte när:
 - Användaren frågar vad du ser eller ställer en matlagningsfråga. Svara direkt utifrån videon och din egen kunskap.
 
 Skärmen uppdateras i bakgrunden. Vänta aldrig på den och nämn den inte."""
 
-BACKEND_INSTRUCTIONS = """Du uppdaterar en skärm i köket utifrån ett röstsamtal mellan en användare och en kökscoach.
+BACKEND_INSTRUCTIONS = """Du hjälper en kökscoach i ett röstsamtal: du uppdaterar skärmen i köket och tar in hjälp från en expert.
 Anropa rätt verktyg: show_ingredients för ingredienser som syns på bänken, show_recipe när ett recept har valts,
-set_step när de går till ett nytt steg och start_timer när något ska tillagas en viss tid.
-Svara sedan med en mycket kort bekräftelse utan att upprepa receptet."""
+set_step när de går till ett nytt steg, start_timer när något ska tillagas en viss tid och cancel_timer när en timer ska avbrytas.
+Ska en timer ändras: avbryt den gamla med exakt samma namn och starta en ny.
+Vill användaren ha något från internet eller en noggrannare analys: anropa ask_expert med en tydlig, fristående fråga och återge svaret kort.
+Svara annars med en mycket kort bekräftelse utan att upprepa receptet."""
+
+EXPERT_INSTRUCTIONS = """Du är expert på matlagning och hjälper en kökscoach. Sök på webben när det behövs.
+Bilden, om den finns, är tagen ovanför köksbänken just nu.
+Svara på svenska med högst tre korta meningar som går att läsa upp, utan länkar, markdown eller listor."""
 
 
 def tool(name, description, **properties):
@@ -55,6 +67,8 @@ TOOLS = [
     tool("show_recipe", "Visa valt recept med korta steg.", title={"type": "string"}, steps={"type": "array", "items": {"type": "string"}}),
     tool("set_step", "Markera aktuellt steg, 1-baserat.", index={"type": "integer"}),
     tool("start_timer", "Starta en timer.", label={"type": "string"}, seconds={"type": "integer"}),
+    tool("cancel_timer", "Avbryt en aktiv timer med exakt det namn den startades med.", label={"type": "string"}),
+    tool("ask_expert", "Fråga en expertmodell som kan söka på internet och se bänken. Tar 10-30 sekunder.", question={"type": "string"}),
 ]
 
 SESSION = {
@@ -81,12 +95,33 @@ if os.environ.get("PIR_PIN"):
 app = FastAPI()
 
 
-VOICES = {"marin", "juni", "nuri", "flitz", "halo", "vesper", "gleam", "meridian", "willow", "stone", "brise"}
+VOICES = ("willow", "marin", "juni", "nuri", "flitz", "halo", "vesper", "gleam", "meridian", "stone", "brise")
+SETTINGS_FILE = Path("settings.json")
+
+
+class Settings(BaseModel):
+    voice: Literal[VOICES] = "willow"
+    sensor: bool = True
+    camera: bool = True
+    idle_min: int = Field(3, ge=1, le=30)
+    max_min: int = Field(60, ge=5, le=120)
+
+
+settings = Settings.model_validate_json(SETTINGS_FILE.read_text()) if SETTINGS_FILE.exists() else Settings()
 
 
 class Offer(BaseModel):
     sdp: str
-    voice: str = "willow"
+
+
+class Question(BaseModel):
+    question: str = Field(max_length=2000)
+    image: str | None = Field(None, max_length=2_000_000, pattern=r"^data:image/jpeg;base64,")
+
+
+LOCAL = {"127.0.0.1", "::1"}
+clients: set[WebSocket] = set()
+last_state: str | None = None
 
 
 @app.get("/")
@@ -94,16 +129,96 @@ def index():
     return FileResponse("index.html")
 
 
+@app.get("/dashboard")
+def dashboard():
+    return FileResponse("dashboard.html")
+
+
+@app.get("/logo.png")
+def logo():
+    return FileResponse("logo.png")
+
+
 @app.get("/api/presence")
 def presence():
-    return {"motion": bool(pir and pir.motion_detected)}
+    return {"motion": bool(pir and settings.sensor and pir.motion_detected)}
+
+
+@app.get("/api/settings")
+def get_settings():
+    return settings
+
+
+@app.put("/api/settings")
+def put_settings(new: Settings):
+    global settings
+    settings = new
+    tmp = SETTINGS_FILE.with_suffix(".tmp")
+    tmp.write_text(new.model_dump_json())
+    tmp.replace(SETTINGS_FILE)
+    return settings
+
+
+@app.websocket("/ws")
+async def hub(ws: WebSocket):
+    global last_state
+    await ws.accept()
+    if last_state:
+        await ws.send_text(last_state)
+    clients.add(ws)
+    try:
+        while True:
+            msg = await ws.receive_text()
+            if ws.client.host not in LOCAL:
+                continue
+            if json.loads(msg).get("type") == "state":
+                last_state = msg
+            await asyncio.gather(*(c.send_text(msg) for c in clients - {ws}), return_exceptions=True)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        clients.discard(ws)
+
+
+@app.post("/api/stop")
+async def stop_session():
+    await asyncio.gather(*(c.send_text('{"type": "stop"}') for c in clients), return_exceptions=True)
+
+
+@app.post("/api/expert")
+async def ask_expert(q: Question, request: Request):
+    if request.client.host not in LOCAL:
+        raise HTTPException(403, "Experten kan bara anropas från Pi:n")
+    content = [{"type": "input_text", "text": q.question}]
+    if q.image:
+        content.append({"type": "input_image", "image_url": q.image})
+    async with httpx.AsyncClient(timeout=90) as client:
+        r = await client.post(
+            f"{ENDPOINT}/openai/v1/responses",
+            headers={"api-key": API_KEY},
+            json={
+                "model": os.environ["AZURE_OPENAI_EXPERT_DEPLOYMENT"],
+                "instructions": EXPERT_INSTRUCTIONS,
+                "tools": [{"type": "web_search"}],
+                "reasoning": {"effort": "low"},
+                "input": [{"role": "user", "content": content}],
+            },
+        )
+    if r.is_error:
+        raise HTTPException(502, f"Azure {r.status_code}: {r.text}")
+    out = r.json()
+    return {
+        "text": next((c["text"] for o in out["output"] if o["type"] == "message" for c in o["content"] if c["type"] == "output_text"), ""),
+        "searches": [o.get("action", {}).get("query", "") for o in out["output"] if o["type"] == "web_search_call"],
+        "model": out["model"],
+    }
 
 
 @app.post("/api/session")
-async def create_session(offer: Offer):
-    if offer.voice not in VOICES:
-        raise HTTPException(400, f"Okänd röst. Välj en av: {', '.join(sorted(VOICES))}")
-    session = {**SESSION, "audio": {"output": {"voice": offer.voice}}}
+async def create_session(offer: Offer, request: Request):
+    if request.client.host not in LOCAL:
+        raise HTTPException(403, "Samtal kan bara startas från Pi:n")
+    session = {**SESSION, "audio": {"output": {"voice": settings.voice}}}
     async with httpx.AsyncClient(timeout=30) as client:
         r = await client.post(
             f"{ENDPOINT}/openai/v1/live/sessions",

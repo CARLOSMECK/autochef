@@ -4,126 +4,188 @@
 <meta charset="utf-8">
 <title>Autochef</title>
 <style>
-  body { font: 20px system-ui, sans-serif; margin: 2rem; max-width: 60rem; }
+  body { font: 20px system-ui, sans-serif; margin: 2rem; }
   button { font-size: 1.2rem; padding: .5rem 1.5rem; }
-  .current { font-weight: bold; background: #ffe9a8; }
-  #transcript { white-space: pre-wrap; max-height: 20rem; overflow-y: auto; font-size: 16px; color: #444; }
-  video { width: 320px; float: right; }
+  video { width: 320px; display: block; margin-top: 1rem; }
 </style>
 </head>
 <body>
-<video id="preview" autoplay muted playsinline></video>
 <button id="start">Starta</button>
 <button id="stop" disabled>Stoppa</button>
+<a href="/dashboard">Dashboard</a>
 <p id="status" role="status"></p>
-<h2 id="title">Recept</h2>
-<ol id="steps"></ol>
-<h3>Ingredienser</h3>
-<p id="ingredients"></p>
-<h3>Timers</h3>
-<ul id="timers"></ul>
-<h3>Samtal</h3>
-<div id="transcript"></div>
+<video id="preview" autoplay muted playsinline></video>
 <audio id="audio" autoplay></audio>
 <script>
 const $ = (id) => document.getElementById(id);
-const MAX_SESSION_MS = 60 * 60 * 1000;
-const IDLE_MS = 3 * 60 * 1000;
-let peer, events, media, maxTimer, closeTimer, lastSpeaker;
-let lastActivity = Date.now(), timersRunning = 0;
+const params = new URLSearchParams(location.search);
+const SPEECH_LEVEL = 0.03;
+let peer, events, media, maxTimer, closeTimer, levelTimer, micLevel, modelLevel, hub, settings;
+let lastActivity = Date.now(), armed = true;
+const timerHandles = new Map();
+const debugEvents = [];
+const state = { status: "Väntar", startedAt: null, totalMs: 0, title: "", steps: [], step: 0, ingredients: [], timers: [] };
 
 const send = (event) => events?.readyState === "open" && events.send(JSON.stringify({ event_id: crypto.randomUUID(), ...event }));
+const publish = (type, data) => hub?.readyState === WebSocket.OPEN && hub.send(JSON.stringify({ type, ...data }));
+const setState = (patch) => { Object.assign(state, patch); $("status").textContent = state.status; publish("state", state); };
+
+function connectHub() {
+  hub = new WebSocket(`ws://${location.host}/ws`);
+  hub.onopen = () => publish("state", state);
+  hub.onmessage = ({ data }) => JSON.parse(data).type === "stop" && peer && stop();
+  hub.onclose = () => setTimeout(connectHub, 2000);
+}
+connectHub();
 
 const tools = {
-  show_ingredients: ({ items }) => { $("ingredients").textContent = items.join(", "); },
-  show_recipe: ({ title, steps }) => {
-    $("title").textContent = title;
-    $("steps").replaceChildren(...steps.map((s) => Object.assign(document.createElement("li"), { textContent: s })));
-  },
-  set_step: ({ index }) => [...$("steps").children].forEach((li, i) => li.classList.toggle("current", i === index - 1)),
+  show_ingredients: ({ items }) => setState({ ingredients: items }),
+  show_recipe: ({ title, steps }) => setState({ title, steps, step: 1 }),
+  set_step: ({ index }) => setState({ step: index }),
   start_timer: ({ label, seconds }) => {
-    const li = $("timers").appendChild(document.createElement("li"));
-    const end = Date.now() + seconds * 1000;
-    timersRunning++;
-    const tick = () => {
-      const left = Math.max(0, Math.round((end - Date.now()) / 1000));
-      li.textContent = `${label} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
-      if (left > 0) return setTimeout(tick, 1000);
-      timersRunning--;
+    clearTimeout(timerHandles.get(label));
+    timerHandles.set(label, setTimeout(() => {
+      timerHandles.delete(label);
       lastActivity = Date.now();
-      li.textContent = `${label}: klar!`;
       send({ type: "session.commentary.append", delegation_id: null, content: `Timern "${label}" har gått ut.` });
-    };
-    tick();
+    }, seconds * 1000));
+    setState({ timers: [...state.timers.filter((t) => t.label !== label), { label, end: Date.now() + seconds * 1000 }] });
+  },
+  cancel_timer: ({ label }) => {
+    if (!timerHandles.has(label)) throw new Error(`ingen aktiv timer heter "${label}". Aktiva: ${[...timerHandles.keys()].join(", ") || "inga"}`);
+    clearTimeout(timerHandles.get(label));
+    timerHandles.delete(label);
+    setState({ timers: state.timers.filter((t) => t.label !== label) });
+  },
+  ask_expert: async ({ question }, id) => {
+    const image = settings.camera ? grab(640, 360, 0.8) : undefined;
+    const r = await fetch("/api/expert", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, image }) });
+    if (!r.ok) throw new Error(await r.text());
+    const { text, searches, model } = await r.json();
+    searches.forEach((search) => publish("delegate", { id, search }));
+    publish("delegate", { id, expert: text, expertModel: model });
+    return text;
   },
 };
 
-function runTool({ call_id, name, arguments: args }) {
+async function runTool({ call_id, name, arguments: args }, delegationId) {
   let output = "ok";
-  try { tools[name](JSON.parse(args)); } catch (err) { output = `fel: ${err.message}`; }
+  try { output = (await tools[name](JSON.parse(args), delegationId)) ?? "ok"; } catch (err) { output = `fel: ${err.message}`; }
   send({ type: "response.item.create", item: { type: "function_call_output", call_id, output } });
   send({ type: "response.create" });
 }
 
 function transcribe(speaker, text) {
   lastActivity = Date.now();
-  const box = $("transcript");
-  if (speaker !== lastSpeaker) box.append(`\n${speaker}: `);
-  box.append(text);
-  box.scrollTop = box.scrollHeight;
-  lastSpeaker = speaker;
+  publish("transcript", { speaker, text });
+}
+
+function meter(stream) {
+  const ctx = (meter.ctx ??= new AudioContext());
+  ctx.resume();
+  const analyser = ctx.createAnalyser();
+  ctx.createMediaStreamSource(stream).connect(analyser);
+  const buf = new Float32Array(analyser.fftSize);
+  return () => {
+    analyser.getFloatTimeDomainData(buf);
+    return Math.sqrt(buf.reduce((sum, v) => sum + v * v, 0) / buf.length);
+  };
+}
+
+const snap = document.createElement("canvas");
+
+function grab(width, height, quality) {
+  Object.assign(snap, { width, height }).getContext("2d").drawImage($("preview"), 0, 0, width, height);
+  return snap.toDataURL("image/jpeg", quality);
+}
+
+function publishFrame() {
+  publish("frame", { src: grab(160, 90, 0.6) });
+}
+
+function watchLevels() {
+  let lastYou = 0, lastBot = 0, botTalking = false, ticks = 0;
+  levelTimer = setInterval(() => {
+    if (settings.camera && ++ticks % 15 === 0) publishFrame();
+    const now = Date.now(), you = micLevel?.() ?? 0, bot = modelLevel?.() ?? 0;
+    if (you > SPEECH_LEVEL) lastYou = now;
+    if (bot > SPEECH_LEVEL) {
+      if (!botTalking && lastYou > lastBot && now - lastYou < 5000) publish("latency", { ms: now - lastYou });
+      botTalking = true;
+      lastBot = now;
+    } else if (now - lastBot > 500) botTalking = false;
+    publish("level", { you, bot });
+  }, 66);
 }
 
 function onEvent(e) {
+  if (!(e.event?.type ?? e.type).endsWith(".delta")) debugEvents.push(e) > 300 && debugEvents.shift();
+  if (e.type === "session.delegation.created") publish("delegate", { id: e.delegation.id });
+  if (e.type === "response.event" && !e.event.type.endsWith(".delta")) {
+    const { type, item, text, response } = e.event;
+    const call = type === "response.output_item.done" && item?.type === "function_call" ? item : null;
+    publish("delegate", { id: e.delegation_id, model: response?.model, tool: call?.name, args: call?.arguments, text, error: response?.error?.message, done: type === "response.output_text.done" || type === "response.failed" });
+  }
   if (e.type === "session.started") {
-    $("status").textContent = "Ansluten";
+    setState({ status: "Ansluten", startedAt: Date.now() });
     $("stop").disabled = false;
-    maxTimer = setTimeout(stop, MAX_SESSION_MS);
-    send({ type: "session.thinking.append", delegation_id: null, content: "Användaren delar kameran, som visar köksbänken uppifrån." });
-  } else if (e.type === "session.input_transcript.delta") transcribe("Du", e.delta);
-  else if (e.type === "session.output_transcript.delta") transcribe("Autochef", e.delta);
-  else if (e.type === "response.event" && e.event.type === "response.output_item.done" && e.event.item.type === "function_call") runTool(e.event.item);
-  else if (e.type === "error") { $("status").textContent = `Fel: ${e.error?.message ?? JSON.stringify(e)}`; console.error(e); }
+    maxTimer = setTimeout(stop, settings.max_min * 60000);
+    if (settings.camera) send({ type: "session.thinking.append", delegation_id: null, content: "Användaren delar kameran, som visar köksbänken uppifrån." });
+  } else if (e.type === "session.input_transcript.delta") transcribe("you", e.delta);
+  else if (e.type === "session.output_transcript.delta") transcribe("bot", e.delta);
+  else if (e.type === "response.event" && e.event.type === "response.output_item.done" && e.event.item?.type === "function_call") runTool(e.event.item, e.delegation_id);
+  else if (e.type === "error") { publish("error", { message: e.error?.message ?? JSON.stringify(e) }); console.error(e); }
   else if (e.type === "session.closed") { console.log("Användning", e.usage); cleanup("Avslutad"); }
   else console.debug(e);
 }
 
-function cleanup(message) {
+function cleanup(status) {
   clearTimeout(maxTimer);
   clearTimeout(closeTimer);
+  clearInterval(levelTimer);
   media?.getTracks().forEach((t) => t.stop());
   events?.close();
   peer?.close();
-  peer = events = media = undefined;
+  peer = events = media = micLevel = modelLevel = undefined;
+  armed = false;
+  timerHandles.forEach(clearTimeout);
+  timerHandles.clear();
   $("preview").srcObject = $("audio").srcObject = null;
-  $("status").textContent = message;
+  setState({ status, startedAt: null, timers: [], totalMs: state.totalMs + (state.startedAt ? Date.now() - state.startedAt : 0) });
   $("start").disabled = false;
   $("stop").disabled = true;
 }
 
 function stop() {
   $("stop").disabled = true;
-  $("status").textContent = "Avslutar...";
+  setState({ status: "Avslutar..." });
   send({ type: "session.close" });
   closeTimer = setTimeout(() => cleanup("Avslutad utan bekräftelse"), 15000);
 }
 
 async function start() {
   $("start").disabled = true;
-  $("status").textContent = "Ansluter...";
+  setState({ status: "Ansluter...", title: "", steps: [], step: 0, ingredients: [], timers: [] });
   try {
+    settings = await fetch("/api/settings").then((r) => r.json());
     media = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true },
-      video: { width: 640, height: 360, frameRate: { max: 5 } },
+      video: settings.camera && { width: 640, height: 360, frameRate: { max: 5 } },
     });
     $("preview").srcObject = media;
+    micLevel = meter(media);
     peer = new RTCPeerConnection();
-    peer.ontrack = (e) => { $("audio").srcObject = new MediaStream([e.track]); };
+    peer.ontrack = (e) => {
+      const stream = new MediaStream([e.track]);
+      $("audio").srcObject = stream;
+      modelLevel = meter(stream);
+    };
     peer.addTrack(media.getAudioTracks()[0], media);
-    peer.addTransceiver(media.getVideoTracks()[0], { direction: "sendonly", streams: [media] });
+    if (settings.camera) peer.addTransceiver(media.getVideoTracks()[0], { direction: "sendonly", streams: [media] });
     events = peer.createDataChannel("oai-events");
     events.onmessage = ({ data }) => onEvent(JSON.parse(data));
     events.onclose = () => peer && cleanup("Frånkopplad");
+    watchLevels();
 
     await peer.setLocalDescription(await peer.createOffer());
     await new Promise((resolve, reject) => {
@@ -136,11 +198,10 @@ async function start() {
     const r = await fetch("/api/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sdp: peer.localDescription.sdp, voice: new URLSearchParams(location.search).get("voice") ?? undefined }),
+      body: JSON.stringify({ sdp: peer.localDescription.sdp }),
     });
     if (!r.ok) throw new Error(await r.text());
     const { transport } = await r.json();
-    console.log("Video i svaret:", transport.sdp.split("m=").find((m) => m.startsWith("video")) ?? "saknas");
     await peer.setRemoteDescription({ type: "answer", sdp: transport.sdp });
   } catch (err) {
     console.error(err);
@@ -148,17 +209,18 @@ async function start() {
   }
 }
 
-$("start").onclick = start;
-$("stop").onclick = stop;
-if (new URLSearchParams(location.search).has("autostart")) start();
-
 async function watchPresence() {
   const { motion } = await fetch("/api/presence").then((r) => r.json()).catch(() => ({}));
   if (motion) lastActivity = Date.now();
-  if (motion && !peer) start();
-  else if (!$("stop").disabled && !timersRunning && Date.now() - lastActivity > IDLE_MS) stop();
+  else armed = true;
+  if (motion && armed && !$("start").disabled) start();
+  else if (!$("stop").disabled && !timerHandles.size && Date.now() - lastActivity > settings.idle_min * 60000) stop();
 }
-if (new URLSearchParams(location.search).has("pir")) setInterval(watchPresence, 2000);
+
+$("start").onclick = start;
+$("stop").onclick = stop;
+if (params.has("autostart")) start();
+if (params.has("pir")) setInterval(watchPresence, 2000);
 </script>
 </body>
 </html>
