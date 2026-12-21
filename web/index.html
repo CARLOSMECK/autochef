@@ -66,7 +66,7 @@ const tools = {
     setState({ timers: state.timers.filter((t) => t.label !== label) });
   },
   ask_expert: async ({ question }, id) => {
-    const image = settings.camera ? grab(2560, 1440, 0.9) : undefined;
+    const image = settings.camera ? grab($("preview").videoWidth, $("preview").videoHeight, 0.9) : undefined;
     const r = await fetch("/api/expert", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, image }) });
     if (!r.ok) throw new Error(await r.text());
     const { text, searches, model } = await r.json();
@@ -108,7 +108,7 @@ function grab(width, height, quality) {
 }
 
 function publishFrame() {
-  publish("frame", { src: grab(1280, 720, 0.7) });
+  publish("frame", { src: grab($("preview").videoWidth, $("preview").videoHeight, 0.7) });
 }
 
 function watchLevels() {
@@ -189,7 +189,7 @@ async function start() {
       modelLevel = meter(stream);
     };
     peer.addTrack(media.getAudioTracks()[0], media);
-    if (settings.camera) peer.addTransceiver(media.getVideoTracks()[0], { direction: "sendonly", streams: [media], sendEncodings: [{ scaleResolutionDownBy: 2 }] });
+    if (settings.camera) peer.addTransceiver(media.getVideoTracks()[0], { direction: "sendonly", streams: [media] });
     events = peer.createDataChannel("oai-events");
     events.onmessage = ({ data }) => onEvent(JSON.parse(data));
     events.onclose = () => peer && cleanup("Frånkopplad");
