@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<title>Autochef</title>
+<style>
+  body { font: 20px system-ui, sans-serif; margin: 2rem; max-width: 60rem; }
+  button { font-size: 1.2rem; padding: .5rem 1.5rem; }
+  .current { font-weight: bold; background: #ffe9a8; }
+  #transcript { white-space: pre-wrap; max-height: 20rem; overflow-y: auto; font-size: 16px; color: #444; }
+  video { width: 320px; float: right; }
+</style>
+</head>
+<body>
+<video id="preview" autoplay muted playsinline></video>
+<button id="start">Starta</button>
+<button id="stop" disabled>Stoppa</button>
+<p id="status" role="status"></p>
+<h2 id="title">Recept</h2>
+<ol id="steps"></ol>
+<h3>Ingredienser</h3>
+<p id="ingredients"></p>
+<h3>Timers</h3>
+<ul id="timers"></ul>
+<h3>Samtal</h3>
+<div id="transcript"></div>
+<audio id="audio" autoplay></audio>
+<script>
+const $ = (id) => document.getElementById(id);
+const MAX_SESSION_MS = 30 * 60 * 1000;
+let peer, events, media, maxTimer, closeTimer, lastSpeaker;
+
+const send = (event) => events?.readyState === "open" && events.send(JSON.stringify({ event_id: crypto.randomUUID(), ...event }));
+
+const tools = {
+  show_ingredients: ({ items }) => { $("ingredients").textContent = items.join(", "); },
+  show_recipe: ({ title, steps }) => {
+    $("title").textContent = title;
+    $("steps").replaceChildren(...steps.map((s) => Object.assign(document.createElement("li"), { textContent: s })));
+  },
+  set_step: ({ index }) => [...$("steps").children].forEach((li, i) => li.classList.toggle("current", i === index - 1)),
+  start_timer: ({ label, seconds }) => {
+    const li = $("timers").appendChild(document.createElement("li"));
+    const end = Date.now() + seconds * 1000;
+    const tick = () => {
+      const left = Math.max(0, Math.round((end - Date.now()) / 1000));
+      li.textContent = `${label} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+      if (left > 0) return setTimeout(tick, 1000);
+      li.textContent = `${label}: klar!`;
+      send({ type: "session.commentary.append", delegation_id: null, content: `Timern "${label}" har gått ut.` });
+    };
+    tick();
+  },
+};
+
+function runTool({ call_id, name, arguments: args }) {
+  let output = "ok";
+  try { tools[name](JSON.parse(args)); } catch (err) { output = `fel: ${err.message}`; }
+  send({ type: "response.item.create", item: { type: "function_call_output", call_id, output } });
+  send({ type: "response.create" });
+}
+
+function transcribe(speaker, text) {
+  const box = $("transcript");
+  if (speaker !== lastSpeaker) box.append(`\n${speaker}: `);
+  box.append(text);
+  box.scrollTop = box.scrollHeight;
+  lastSpeaker = speaker;
+}
+
+function onEvent(e) {
+  if (e.type === "session.started") {
+    $("status").textContent = "Ansluten";
+    $("stop").disabled = false;
+    maxTimer = setTimeout(stop, MAX_SESSION_MS);
+    send({ type: "session.thinking.append", delegation_id: null, content: "Användaren delar kameran, som visar köksbänken uppifrån." });
+  } else if (e.type === "session.input_transcript.delta") transcribe("Du", e.delta);
+  else if (e.type === "session.output_transcript.delta") transcribe("Autochef", e.delta);
+  else if (e.type === "response.event" && e.event.type === "response.output_item.done" && e.event.item.type === "function_call") runTool(e.event.item);
+  else if (e.type === "error") { $("status").textContent = `Fel: ${e.error?.message ?? JSON.stringify(e)}`; console.error(e); }
+  else if (e.type === "session.closed") { console.log("Användning", e.usage); cleanup("Avslutad"); }
+  else console.debug(e);
+}
+
+function cleanup(message) {
+  clearTimeout(maxTimer);
+  clearTimeout(closeTimer);
+  media?.getTracks().forEach((t) => t.stop());
+  events?.close();
+  peer?.close();
+  peer = events = media = undefined;
+  $("preview").srcObject = $("audio").srcObject = null;
+  $("status").textContent = message;
+  $("start").disabled = false;
+  $("stop").disabled = true;
+}
+
+function stop() {
+  $("stop").disabled = true;
+  $("status").textContent = "Avslutar...";
+  send({ type: "session.close" });
+  closeTimer = setTimeout(() => cleanup("Avslutad utan bekräftelse"), 15000);
+}
+
+async function start() {
+  $("start").disabled = true;
+  $("status").textContent = "Ansluter...";
+  try {
+    media = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true },
+      video: { width: 640, height: 360, frameRate: { max: 5 } },
+    });
+    $("preview").srcObject = media;
+    peer = new RTCPeerConnection();
+    peer.ontrack = (e) => { $("audio").srcObject = new MediaStream([e.track]); };
+    peer.addTrack(media.getAudioTracks()[0], media);
+    peer.addTransceiver(media.getVideoTracks()[0], { direction: "sendonly", streams: [media] });
+    events = peer.createDataChannel("oai-events");
+    events.onmessage = ({ data }) => onEvent(JSON.parse(data));
+    events.onclose = () => peer && cleanup("Frånkopplad");
+
+    await peer.setLocalDescription(await peer.createOffer());
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error("ICE tog för lång tid")), 10000);
+      const check = () => peer.iceGatheringState === "complete" && (clearTimeout(timeout), resolve());
+      peer.onicegatheringstatechange = check;
+      check();
+    });
+
+    const r = await fetch("/api/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sdp: peer.localDescription.sdp }),
+    });
+    if (!r.ok) throw new Error(await r.text());
+    const { transport } = await r.json();
+    console.log("Video i svaret:", transport.sdp.split("m=").find((m) => m.startsWith("video")) ?? "saknas");
+    await peer.setRemoteDescription({ type: "answer", sdp: transport.sdp });
+  } catch (err) {
+    console.error(err);
+    cleanup(`Fel: ${err.message}`);
+  }
+}
+
+$("start").onclick = start;
+$("stop").onclick = stop;
+</script>
+</body>
+</html>
