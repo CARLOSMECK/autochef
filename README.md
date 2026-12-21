@@ -1,6 +1,6 @@
 # Autochef
 
-<p align="center"><img src="logo.png" alt="Autochef" width="320"></p>
+<p align="center"><img src="images/logo.png" alt="Autochef" width="320"></p>
 
 En handsfree kökscoach på en Raspberry Pi. Den ser köksbänken genom en kamera, föreslår recept utifrån det som ligger framme och guidar dig steg för steg med röst. Samtalet startar av sig själv när du kommer fram till bänken.
 
@@ -47,8 +47,8 @@ flowchart LR
 - **GPT-6 Luna** är backend. GPT-Live lämnar över skärmuppdateringar dit: ingredienser, recept, steg och timers.
 - **GPT-6.3 Astra** är experten. Luna skickar dit frågor som kräver webbsökning eller noggrannare analys, tillsammans med en bild från bänken.
 - `server.py` (FastAPI) kör på Pi:n. Den håller API-nyckeln och skapar samtal mot Azure. Samtal och expertfrågor kan bara startas från Pi:n själv.
-- `index.html` är kökssidan. Den körs i Chromium i kioskläge på Pi:n och sköter kamera, ljud och verktyg.
-- `dashboard.html` visar samtalet, receptet, timers, kamerabilder, backend-anrop och Pi:ns CPU, minne och temperatur. Inställningarna ändras här.
+- `web/index.html` är kökssidan. Den körs i Chromium i kioskläge på Pi:n och sköter kamera, ljud och verktyg.
+- `web/dashboard.html` visar samtalet, receptet, timers, kamerabilder, backend-anrop och Pi:ns CPU, minne och temperatur. Inställningarna ändras här.
 
 ## Konfiguration
 
@@ -105,16 +105,17 @@ Kör rsync-kommandot igen och starta om tjänsten:
 ssh admin@autochef.local systemctl --user restart autochef
 ```
 
-Ändringar i `index.html` kräver också att kökssidan laddas om. Gör det inte mitt i ett samtal, eftersom samtalet då avbryts.
+Ändringar i `web/index.html` kräver också att kökssidan laddas om. Gör det inte mitt i ett samtal, eftersom samtalet då avbryts.
 
 ## Använda
 
 - Gå fram till bänken så startar samtalet. Det avslutas efter en stunds tystnad utan rörelse, men aldrig medan en timer går.
 - Dashboarden finns på http://autochef.local:8080/dashboard. Fungerar den inte i Chrome, använd Safari eller tillåt Chrome under Systeminställningar --> Integritet och säkerhet --> Lokalt nätverk.
-- Under **Inställningar** väljer du röst, slår av och på sensorn och kameran och sätter tidsgränser. Sensorn gäller direkt, resten från nästa samtal.
+- Under **Inställningar** väljer du röst, slår av och på sensorn och kameran, ställer in hur länge sensorn ska se rörelse innan samtalet startar och sätter tidsgränser. Sensorn gäller direkt, resten från nästa samtal.
+- Mikrofonknappen i dashboarden mutar mikrofonen under samtalet och blir röd när den är av. Autochef hör dig inte men pratar fortfarande.
 - **Avsluta samtal** i dashboarden stoppar samtalet. Sensorn startar inget nytt förrän du har gått från bänken.
 
-![Dashboarden under ett samtal](image.png)
+![Dashboarden under ett samtal](images/dashboard.png)
 
 ## Kostnad
 

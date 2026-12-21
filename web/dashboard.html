@@ -117,7 +117,11 @@
   .msg.error p { color: var(--rose); }
   .msg.astra p.reply { color: var(--soft); font-size: 13px; margin-top: 4px; }
   .meta { display: block; color: var(--muted); font-size: 12px; margin-top: 4px; }
-  #stop[hidden] { display: none; }
+  #stop[hidden], #mute[hidden] { display: none; }
+  #mute { display: inline-flex; align-items: center; gap: 6px; }
+  #mute .slash { display: none; }
+  #mute.muted { background: var(--rose); border-color: var(--rose); color: #111; }
+  #mute.muted .slash { display: inline; }
 
   @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(167, 229, 211, .6); } 100% { box-shadow: 0 0 0 8px rgba(167, 229, 211, 0); } }
   @keyframes blink { 50% { opacity: .4; } }
@@ -133,6 +137,7 @@
 <header>
   <img class="logo" src="/logo.png" alt="Autochef">
   <span id="status" class="badge">Ansluter</span>
+  <button id="mute" class="pill" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="slash" d="M4 4l16 16"/></svg><span>Mikrofon på</span></button>
   <button id="stop" class="pill" hidden>Avsluta samtal</button>
   <span id="clock"></span>
   <button id="open-settings" class="pill">Inställningar</button>
@@ -142,6 +147,7 @@
     <div class="sheet-head"><h2>Inställningar</h2><button type="button" id="close-settings" class="icon" aria-label="Stäng">×</button></div>
     <label class="row"><span><b>Röst</b><small>Hur Autochef låter</small></span><select name="voice"></select></label>
     <label class="row"><span><b>Rörelsesensor</b><small>Startar samtal när någon kommer fram</small></span><input type="checkbox" name="sensor" class="switch"></label>
+    <label class="row"><span><b>Rörelse i minst</b><small>Högre värde gör sensorn mindre känslig</small></span><span class="num"><input type="number" name="motion_sec" min="0" max="60" required> s</span></label>
     <label class="row"><span><b>Kamera</b><small>Autochef ser bänken</small></span><input type="checkbox" name="camera" class="switch"></label>
     <label class="row"><span><b>Avsluta vid tystnad</b><small>Utan rörelse, prat eller timers</small></span><span class="num"><input type="number" name="idle_min" min="1" max="30" required> min</span></label>
     <label class="row"><span><b>Längsta samtal</b><small>Skydd mot glömda samtal</small></span><span class="num"><input type="number" name="max_min" min="5" max="120" required> min</span></label>
@@ -220,7 +226,9 @@ function renderHero() {
 function renderState() {
   $("status").textContent = state.status;
   $("status").classList.toggle("live", !!state.startedAt);
-  $("stop").hidden = !state.startedAt;
+  $("stop").hidden = $("mute").hidden = !state.startedAt;
+  $("mute").classList.toggle("muted", !!state.muted);
+  $("mute").querySelector("span").textContent = state.muted ? "Mikrofon av" : "Mikrofon på";
   renderHero();
   if (!state.ingredients.length) empty($("ingredients"), "Inget på bänken än.");
   else {
@@ -434,6 +442,7 @@ $("open-settings").onclick = async () => {
   $("settings").showModal();
 };
 $("stop").onclick = () => fetch("/api/stop", { method: "POST" });
+$("mute").onclick = () => fetch("/api/mute", { method: "POST" });
 $("zoom").onclick = () => { $("zoom").textContent = document.querySelector("main").classList.toggle("focus") ? "Förminska" : "Förstora"; };
 $("close-settings").onclick = () => $("settings").close();
 $("settings").onclick = (e) => e.target === $("settings") && $("settings").close();
@@ -441,7 +450,7 @@ form.onsubmit = (e) => e.preventDefault();
 
 form.onchange = async () => {
   if (!form.reportValidity()) return;
-  const body = { voice: form.voice.value, sensor: form.sensor.checked, camera: form.camera.checked, idle_min: +form.idle_min.value, max_min: +form.max_min.value };
+  const body = { voice: form.voice.value, sensor: form.sensor.checked, motion_sec: +form.motion_sec.value, camera: form.camera.checked, idle_min: +form.idle_min.value, max_min: +form.max_min.value };
   const r = await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
   $("settings-note").textContent = r?.ok ? "Sparat. Sensorn gäller direkt, resten från nästa samtal." : "Kunde inte spara. Har Pi:n kontakt?";
 };
@@ -452,6 +461,12 @@ empty($("timers"), "Inga timers igång.");
 connect();
 setInterval(tick, 1000);
 setInterval(updateSystem, 2000);
+let version;
+setInterval(async () => {
+  const v = (await fetch("/api/version").then((r) => r.json()).catch(() => ({}))).version;
+  if (version && v && v !== version) location.reload();
+  version ??= v;
+}, 3000);
 requestAnimationFrame(draw);
 </script>
 </body>

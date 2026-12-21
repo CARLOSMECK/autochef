@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import time
 from pathlib import Path
 from typing import Literal
 
@@ -103,6 +104,7 @@ class Settings(BaseModel):
     voice: Literal[VOICES] = "willow"
     sensor: bool = True
     camera: bool = True
+    motion_sec: int = Field(10, ge=0, le=60)
     idle_min: int = Field(3, ge=1, le=30)
     max_min: int = Field(60, ge=5, le=120)
 
@@ -116,7 +118,7 @@ class Offer(BaseModel):
 
 class Question(BaseModel):
     question: str = Field(max_length=2000)
-    image: str | None = Field(None, max_length=2_000_000, pattern=r"^data:image/jpeg;base64,")
+    image: str | None = Field(None, max_length=6_000_000, pattern=r"^data:image/jpeg;base64,")
 
 
 LOCAL = {"127.0.0.1", "::1"}
@@ -126,25 +128,36 @@ last_state: str | None = None
 
 @app.get("/")
 def index():
-    return FileResponse("index.html")
+    return FileResponse("web/index.html")
 
 
 @app.get("/dashboard")
 def dashboard():
-    return FileResponse("dashboard.html")
+    return FileResponse("web/dashboard.html")
 
 
 @app.get("/logo.png")
 def logo():
-    return FileResponse("logo.png")
+    return FileResponse("images/logo.png")
+
+
+motion_since: float | None = None
 
 
 @app.get("/api/presence")
 def presence():
-    return {"motion": bool(pir and settings.sensor and pir.motion_detected)}
+    global motion_since
+    now = time.monotonic()
+    motion_since = (motion_since or now) if pir and settings.sensor and pir.motion_detected else None
+    return {"motion": motion_since is not None and now - motion_since >= settings.motion_sec}
 
 
 cpu_prev: tuple[int, int] | None = None
+
+
+@app.get("/api/version")
+def version():
+    return {"version": max(p.stat().st_mtime for p in [Path(__file__), *Path("web").iterdir()])}
 
 
 @app.get("/api/system")
@@ -200,6 +213,11 @@ async def hub(ws: WebSocket):
 @app.post("/api/stop")
 async def stop_session():
     await asyncio.gather(*(c.send_text('{"type": "stop"}') for c in clients), return_exceptions=True)
+
+
+@app.post("/api/mute")
+async def toggle_mute():
+    await asyncio.gather(*(c.send_text('{"type": "mute"}') for c in clients), return_exceptions=True)
 
 
 @app.post("/api/expert")

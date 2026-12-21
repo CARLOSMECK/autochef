@@ -33,7 +33,15 @@ const setState = (patch) => { Object.assign(state, patch); $("status").textConte
 function connectHub() {
   hub = new WebSocket(`ws://${location.host}/ws`);
   hub.onopen = () => publish("state", state);
-  hub.onmessage = ({ data }) => JSON.parse(data).type === "stop" && peer && stop();
+  hub.onmessage = ({ data }) => {
+    const { type } = JSON.parse(data);
+    if (type === "stop" && peer) stop();
+    else if (type === "mute" && peer) {
+      const mic = media.getAudioTracks()[0];
+      mic.enabled = !mic.enabled;
+      setState({ muted: !mic.enabled });
+    }
+  };
   hub.onclose = () => setTimeout(connectHub, 2000);
 }
 connectHub();
@@ -58,7 +66,7 @@ const tools = {
     setState({ timers: state.timers.filter((t) => t.label !== label) });
   },
   ask_expert: async ({ question }, id) => {
-    const image = settings.camera ? grab(1280, 720, 0.8) : undefined;
+    const image = settings.camera ? grab(2560, 1440, 0.9) : undefined;
     const r = await fetch("/api/expert", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, image }) });
     if (!r.ok) throw new Error(await r.text());
     const { text, searches, model } = await r.json();
@@ -151,7 +159,7 @@ function cleanup(status) {
   timerHandles.forEach(clearTimeout);
   timerHandles.clear();
   $("preview").srcObject = $("audio").srcObject = null;
-  setState({ status, startedAt: null, timers: [], totalMs: state.totalMs + (state.startedAt ? Date.now() - state.startedAt : 0) });
+  setState({ status, startedAt: null, timers: [], muted: false, totalMs: state.totalMs + (state.startedAt ? Date.now() - state.startedAt : 0) });
   $("start").disabled = false;
   $("stop").disabled = true;
 }
@@ -170,7 +178,7 @@ async function start() {
     settings = await fetch("/api/settings").then((r) => r.json());
     media = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true },
-      video: settings.camera && { width: 1280, height: 720, frameRate: { max: 5 } },
+      video: settings.camera && { width: 2560, height: 1440, frameRate: { max: 5 } },
     });
     $("preview").srcObject = media;
     micLevel = meter(media);
@@ -181,7 +189,7 @@ async function start() {
       modelLevel = meter(stream);
     };
     peer.addTrack(media.getAudioTracks()[0], media);
-    if (settings.camera) peer.addTransceiver(media.getVideoTracks()[0], { direction: "sendonly", streams: [media] });
+    if (settings.camera) peer.addTransceiver(media.getVideoTracks()[0], { direction: "sendonly", streams: [media], sendEncodings: [{ scaleResolutionDownBy: 2 }] });
     events = peer.createDataChannel("oai-events");
     events.onmessage = ({ data }) => onEvent(JSON.parse(data));
     events.onclose = () => peer && cleanup("Frånkopplad");
@@ -221,6 +229,12 @@ $("start").onclick = start;
 $("stop").onclick = stop;
 if (params.has("autostart")) start();
 if (params.has("pir")) setInterval(watchPresence, 2000);
+let version;
+setInterval(async () => {
+  const v = (await fetch("/api/version").then((r) => r.json()).catch(() => ({}))).version;
+  if (version && v && v !== version && !peer) location.reload();
+  version ??= v;
+}, 3000);
 </script>
 </body>
 </html>
